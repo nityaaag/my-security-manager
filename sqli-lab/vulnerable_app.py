@@ -1,7 +1,7 @@
-"""DELIBERATELY VULNERABLE lab app. Local learning only. Listens on 127.0.0.1.
+"""SQL injection learning app with a parameterized search. Listens on 127.0.0.1.
 
-Mirrors the search in My Security Manager (GET /api/entries?q=) but builds the
-SQL by string concatenation, which is the bug we want to demonstrate.
+Mirrors the search in My Security Manager (GET /api/entries?q=) and demonstrates
+how to keep user input separate from SQL syntax.
 """
 
 import json
@@ -37,17 +37,16 @@ def init_db() -> None:
 
 
 def search_entries(q: str):
-    # VULNERABLE: user input is pasted straight into the SQL text.
     sql = (
         "SELECT id, site_name, username FROM entries "
-        "WHERE user_id = 1 AND site_name LIKE '%" + q + "%'"
+        "WHERE user_id = ? AND site_name LIKE ?"
     )
     con = sqlite3.connect(DB_PATH)
     try:
-        rows = con.execute(sql).fetchall()
+        rows = con.execute(sql, (1, f"%{q}%")).fetchall()
         return 200, {"query": sql, "rows": rows}
     except sqlite3.Error as exc:
-        # Verbose error on purpose, so error-based injection is visible.
+        # Keep database errors visible for local lab testing.
         return 500, {"error": str(exc), "query": sql}
     finally:
         con.close()

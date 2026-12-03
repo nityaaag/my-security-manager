@@ -1,23 +1,24 @@
-"""Proof of concept: SQL injection against the lab search endpoint.
+"""Regression check: SQL-injection-shaped input stays data in the lab endpoint.
 
-Run the lab first (vulnerable_app.py), then:  python sqli_poc.py
+Run the lab first (vulnerable_app.py), then: python sqli_poc.py
 """
 
 import json
-import urllib.error
+import http.client
 import urllib.parse
-import urllib.request
 
-BASE = "http://127.0.0.1:8200/search?q="
+HOST, PORT = "127.0.0.1", 8200
 
 
 def get(payload: str):
-    url = BASE + urllib.parse.quote(payload, safe="")
+    path = "/search?q=" + urllib.parse.quote(payload, safe="")
+    conn = http.client.HTTPConnection(HOST, PORT, timeout=5)
     try:
-        with urllib.request.urlopen(url, timeout=5) as resp:
-            return resp.status, json.loads(resp.read())
-    except urllib.error.HTTPError as err:
-        return err.code, json.loads(err.read())
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        return resp.status, json.loads(resp.read())
+    finally:
+        conn.close()
 
 
 def show(title: str, payload: str, note: str) -> None:
@@ -27,11 +28,11 @@ def show(title: str, payload: str, note: str) -> None:
     print(f"note         : {note}")
     print(f"HTTP status  : {status}")
     if "rows" in body:
-        print(f"SQL run      : {body['query']}")
+        print(f"SQL statement: {body['query']}")
         for row in body["rows"]:
             print(f"  row        : {row}")
     else:
-        print(f"SQL run      : {body.get('query')}")
+        print(f"SQL statement: {body.get('query')}")
         print(f"error        : {body.get('error')}")
 
 
@@ -42,24 +43,24 @@ def main() -> None:
         "Should return only alice's 'Bank' entry. This is what a normal user sees.",
     )
     show(
-        "2. Break the SQL with a single quote",
+        "2. Single quote is treated as search text",
         "'",
-        "A syntax error in the response proves user input reaches the SQL parser.",
+        "The request should succeed without a SQL syntax error.",
     )
     show(
-        "3. Boolean injection: read other users' data",
+        "3. Boolean-injection-shaped search",
         "x' OR 1=1 --",
-        "Closes the string, adds OR 1=1, comments out the rest. Returns bob's entries too.",
+        "The string is treated as search text; it must not return bob's entries.",
     )
     show(
-        "4. UNION injection: dump the schema",
+        "4. UNION-shaped schema search",
         "zzz' UNION SELECT 1, name, sql FROM sqlite_master --",
-        "Reads table definitions from SQLite's internal table.",
+        "The string is treated as search text; it must not return schema data.",
     )
     show(
-        "5. UNION injection: steal password hashes",
+        "5. UNION-shaped user-data search",
         "zzz' UNION SELECT id, username, password_hash FROM users --",
-        "Reads the users table. In the real app this would be the login hash table.",
+        "The string is treated as search text; it must not return user data.",
     )
 
 

@@ -1,12 +1,12 @@
-# SQL Injection Lab (learning only)
+# SQL Injection Lab (parameterized version)
 
-A small, deliberately vulnerable search endpoint. It mirrors the search in My Security Manager, but builds the SQL by string concatenation.
+A small local search endpoint that mirrors the search in My Security Manager and uses parameterized SQL to keep search input from being interpreted as SQL.
 
 **Scope:** `127.0.0.1:8200` only. Do not point these payloads at any other system.
 
 ## Files
-- `vulnerable_app.py`: the vulnerable server (Python standard library only, no install needed).
-- `sqli_poc.py`: the proof of concept. It sends five payloads and prints what the server does.
+- `vulnerable_app.py`: the server (Python standard library only, no install needed).
+- `sqli_poc.py`: sends normal and SQL-injection-shaped search strings to verify they are treated as data.
 - `lab.db`: created automatically when the server starts.
 
 ## Run it
@@ -23,34 +23,31 @@ cd c:\work\cursor-projects\pentest-learning\sqli-lab
 python sqli_poc.py
 ```
 
-## What the POC shows
+## What the POC demonstrates
 
-| # | Payload | Technique | What you see |
-|---|---|---|---|
-| 1 | `Bank` | Baseline | One row: alice's Bank entry |
-| 2 | `'` | Error-based detection | SQL syntax error in the response |
-| 3 | `x' OR 1=1 --` | Boolean injection | Bob's entries appear, which alice should not see |
-| 4 | `zzz' UNION SELECT 1, name, sql FROM sqlite_master --` | UNION-based | Table definitions leak |
-| 5 | `zzz' UNION SELECT id, username, password_hash FROM users --` | UNION-based | Password hashes leak |
+| # | Payload | Expected result |
+|---|---|---|
+| 1 | `Bank` | One row: alice's Bank entry |
+| 2 | `'` | No SQL syntax error |
+| 3 | `x' OR 1=1 --` | Treated as search text; Bob's entries are not returned |
+| 4 | `zzz' UNION SELECT 1, name, sql FROM sqlite_master --` | Treated as search text; schema is not returned |
+| 5 | `zzz' UNION SELECT id, username, password_hash FROM users --` | Treated as search text; user data is not returned |
 
-## Why it works (the bug)
+## Why the fix works
 
-The vulnerable line in `vulnerable_app.py`:
+The search value is passed separately from the SQL statement:
 ```python
-sql = "SELECT ... WHERE user_id = 1 AND site_name LIKE '%" + q + "%'"
+sql = "SELECT ... WHERE user_id = ? AND site_name LIKE ?"
+rows = con.execute(sql, (1, f"%{q}%")).fetchall()
 ```
 
-The user's input becomes part of the SQL command, so input containing a quote can end the string and add its own commands. Here `--` comments out the rest of the query.
+SQLite treats each bound value as data, not SQL syntax, so quotes and SQL operators in the search string cannot alter the query. `%` and `_` remain `LIKE` wildcards.
 
-## Try it yourself (no script)
+## Try it yourself
 
-Open this in a browser or use Burp Repeater:
+Open this in a browser:
 ```
 http://127.0.0.1:8200/search?q=x'%20OR%201=1%20--
 ```
 
-Then try the same payloads from the table. Notice how the `query` field in the response shows the exact SQL that ran.
-
-## Next step (not done yet)
-
-After you've reproduced all five payloads, we'll write the fix. It's a one-line change: pass the input as a parameter (`?`) instead of concatenating it. Then you rerun the POC and see every payload fail.
+The response contains no rows for this search string; it does not return Bob's entries.
